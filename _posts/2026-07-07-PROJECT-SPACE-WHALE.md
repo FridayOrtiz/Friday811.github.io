@@ -4,6 +4,7 @@ title: "Project Space Whale: A Love Letter to the Browser Games and MMOs I Playe
 date: 2026-07-07 16:00:00 -0400
 categories: gaming
 tags: [gaming, rust]
+published: false
 ---
 
 **TL;DR:** [Go play it, dawg.](https://ortiz.sh/game/)
