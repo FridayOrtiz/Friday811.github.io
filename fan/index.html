@@ -1,0 +1,350 @@
+---
+layout: page
+title: fan
+description: Film halation and a mist filter for photos, run on your own GPU. Photos never leave your device.
+math: false
+---
+{% comment %}
+pkg/ comes from the fan repository. To update it, run
+
+    wasm-pack build web --target web --no-gitignore
+
+there and copy fan_web.js and fan_web_bg.wasm from web/pkg. Nothing else is needed.
+{% endcomment %}
+
+<style>
+  /* Colors, borders and type are the theme's own, from its links and code blocks. */
+  #fan {
+    --row: 2rem;
+    /* Safari empties the canvas when the display of anything around it changes, such
+       as when a phone turns, so only the direction of this does. */
+    display: flex; flex-direction: column;
+  }
+  #fan.open { margin-bottom: 30px; }
+  #fan [hidden], #fan.open #drop, #fan:not(.open) .editing { display: none !important; }
+
+  /* The photo stays in view while the settings below it scroll. */
+  #stage { position: sticky; top: 0; z-index: 1; background: #fdfdfd; }
+  .site-nav { z-index: 2; } /* keeps a phone's open menu above the photo */
+  #canvas {
+    display: block; margin: 0 auto; max-width: 100%; max-height: 60vh; max-height: 60svh;
+    /* Holding a finger on the photo shouldn't bring up the browser's own menu. */
+    -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+  }
+  #drop {
+    display: grid; place-content: center; justify-items: center; gap: 8px; min-height: 200px;
+    border: 1px dashed #828282; border-radius: 3px; background: #eef; cursor: pointer;
+  }
+  #file { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  #file:focus-visible ~ label, #file:focus-visible ~ * label[for] { outline: 2px solid #2a7ae2; outline-offset: 2px; }
+
+  #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; }
+  #status { flex: 1 1 15rem; min-height: 1.5em; margin: 0; }
+  #status, .hint { font-size: 14px; color: #424242; }
+  #actions { display: flex; gap: 8px; }
+  #fan [inert] { opacity: 0.4; }
+
+  #fan button, #fan .button {
+    display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+    min-height: var(--row); padding: 0 1rem; border: 1px solid #828282; border-radius: 3px;
+    background: #fdfdfd; color: #111; font: inherit; text-decoration: none; white-space: nowrap;
+    cursor: pointer; touch-action: manipulation;
+  }
+  #fan .primary, #fan [aria-pressed="true"] { border-color: #1756a9; background: #1756a9; color: #fdfdfd; }
+
+  #effects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; padding-top: 7px; }
+  .effect {
+    box-sizing: border-box; min-width: 0; margin: 0; padding: 4px 12px 8px;
+    border: 1px solid #e8e8e8; border-radius: 3px; background: #eef; font: 15px/1.5 monospace;
+  }
+  .effect legend { float: left; width: 100%; padding: 0; } /* inside the border, not on it */
+  .effect legend label { display: inline-flex; align-items: center; gap: 8px; min-height: var(--row); cursor: pointer; }
+  .effect legend input { width: 1.25rem; height: 1.25rem; margin: 0; }
+  .effect input { accent-color: #1756a9; }
+  .effect:disabled > :not(legend) { opacity: 0.4; }
+  .presets { clear: left; display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+  .setting { display: grid; grid-template-columns: 5rem minmax(0, 1fr) 3rem; align-items: center; }
+  .setting input { width: 100%; height: var(--row); margin: 0; }
+  .setting output { text-align: right; }
+
+  @media (pointer: coarse) {
+    #fan { --row: 2.75rem; } /* big enough for a finger */
+  }
+  @media (hover: none) {
+    .mouse { display: none; }
+  }
+  @media (max-width: 600px) {
+    /* The photo gets the full width of a phone, and an effect that's off folds up. */
+    #stage { margin: 0 -15px; }
+    #drop { margin: 0 15px; }
+    #bar { padding: 8px 15px; }
+    #canvas { max-height: 45vh; max-height: 45svh; }
+    #actions, #actions > * { flex: 1; }
+    #effects { grid-template-columns: minmax(0, 1fr); }
+    .effect:disabled > :not(legend) { display: none; }
+  }
+  @media (min-width: 601px) and (max-height: 500px) {
+    /* A phone on its side has room for the settings next to the photo, not under it. */
+    #fan { flex-direction: row; align-items: flex-start; gap: 15px; }
+    #fan > * { flex: 1; min-width: 0; }
+    #actions, #actions > * { flex: 1; }
+    #effects { grid-template-columns: minmax(0, 1fr); padding-top: 0; }
+    .effect:disabled > :not(legend) { display: none; }
+  }
+</style>
+
+<p>
+  Film halation and a mist filter for photos. It's a small shader engine, written in Rust and compiled to
+  WebAssembly. The work happens on your own GPU, so photos never leave your device.
+</p>
+
+<noscript>
+  <style>#fan { display: none; }</style>
+  <p>This page needs JavaScript and WebAssembly.</p>
+</noscript>
+
+<div id="fan">
+  <div id="stage">
+    <input id="file" type="file" accept="image/jpeg,image/png" aria-label="Choose a photo">
+    <label id="drop" for="file">
+      <span class="button primary">Choose a photo</span>
+      <span class="hint">JPEG or PNG<span class="mouse">, or drop one here</span></span>
+    </label>
+    <canvas id="canvas" class="editing" role="img" aria-label="The photo with the effects applied"></canvas>
+    <div id="bar">
+      <p id="status" role="status">Loading…</p>
+      <div id="actions" class="editing">
+        <label class="button" for="file">Change photo</label>
+        <button id="export" class="primary" type="button">Export</button>
+        <a id="save" class="button primary" hidden>Save</a>
+      </div>
+    </div>
+  </div>
+  <div id="effects" class="editing"></div>
+</div>
+
+<h2>pro-mist</h2>
+<p>The bloom and softness of a Black Pro-Mist filter on the lens. The presets are its grades, matched by eye.</p>
+<table>
+  <tr><td><code>strength</code></td><td>How much of the light is scattered.</td></tr>
+  <tr><td><code>spread</code></td><td>The size of the bloom.</td></tr>
+  <tr><td><code>bloom</code></td><td>How many times brighter than white the brightest lights really were. 8 suits lamps at night, 2 or 3 a bright sky.</td></tr>
+  <tr><td><code>haze</code></td><td>Light scattered far across the frame, which lifts the blacks. Turn it up for the original, non-black Pro-Mist.</td></tr>
+</table>
+
+<h2>halation</h2>
+<p>The red-orange glow around bright lights on CineStill 800T.</p>
+<table>
+  <tr><td><code>glow</code></td><td>How much light is added.</td></tr>
+  <tr><td><code>spread</code></td><td>The size of the halo.</td></tr>
+  <tr><td><code>lights</code></td><td>Higher lets dimmer lights glow. Too high and faces and white shirts do too.</td></tr>
+  <tr><td><code>warm</code></td><td>0 is red, 1 is orange.</td></tr>
+</table>
+
+<p class="post-meta">
+  CineStill 800T and Black Pro-Mist are trademarks of companies that have nothing to do with this project.
+  The engine is built with <a href="https://crates.io/crates/smartstring">smartstring</a>, which is under
+  the MPL 2.0, and other open source Rust libraries.
+</p>
+
+<script type="module">
+  const PREVIEW_SIZE = 1600; // pixels on the longest side
+  const QUALITY = 95; // of the exported JPEG, out of 100
+
+  const $ = (id) => document.getElementById(id);
+  const element = (tag, properties, ...children) => {
+    const node = Object.assign(document.createElement(tag), properties);
+    node.append(...children);
+    return node;
+  };
+
+  /** Shows a message. Wait for it before heavy work, so the browser gets to draw it. */
+  function say(text) {
+    // Setting the same text again would have a screen reader repeat it.
+    if ($("status").textContent !== text) $("status").textContent = text;
+    return new Promise((done) => setTimeout(done, 50));
+  }
+
+  /** Adds the controls for a recipe. Returns a function that gives its step, if it's on. */
+  function addEffect(name, recipe, on) {
+    const { params, presets } = fan.describe(recipe);
+
+    const sliders = params.map(({ name, min, max }) => {
+      const input = element("input", { type: "range", min, max, step: "any" });
+      const number = element("output");
+      const set = (value) => {
+        input.value = value;
+        number.textContent = input.valueAsNumber.toFixed(2);
+      };
+      input.oninput = () => (set(input.value), update());
+      const row = element("label", { className: "setting" }, name, input, number);
+      return { name, input, set, row };
+    });
+    const values = (settings) => params.map((param) => settings[param.name] ?? param.default);
+    const choose = (settings) => values(settings).forEach((value, i) => sliders[i].set(value));
+
+    const buttons = presets.map(({ name, settings }) =>
+      element("button", { type: "button", onclick: () => (choose(settings), update()) }, name));
+    const mark = () => presets.forEach(({ settings }, i) => {
+      const chosen = values(settings).every((value, j) => value === sliders[j].input.valueAsNumber);
+      buttons[i].setAttribute("aria-pressed", chosen);
+    });
+    const update = () => (mark(), changed());
+
+    const enabled = element("input", { type: "checkbox", checked: on });
+    const box = element("fieldset", { className: "effect", disabled: !on },
+      element("legend", {}, element("label", {}, enabled, name)),
+      element("div", { className: "presets" }, ...buttons), ...sliders.map((slider) => slider.row));
+    enabled.onchange = () => ((box.disabled = !enabled.checked), changed());
+    $("effects").append(box);
+
+    choose({});
+    mark();
+    return () => enabled.checked ? [{
+      recipe,
+      settings: Object.fromEntries(sliders.map(({ name, input }) => [name, input.valueAsNumber])),
+    }] : [];
+  }
+
+  let fan; // the module with the engine
+  let effects; // a function for each effect that gives its step, if it's on
+  const steps = () => effects.flatMap((step) => step());
+
+  async function load() {
+    try {
+      if (!window.WebAssembly) throw new Error("this browser has WebAssembly turned off");
+      fan = await import("./pkg/fan_web.js");
+      await fan.default();
+    } catch (error) {
+      $("drop").hidden = $("file").hidden = true;
+      say(`This page can't run: ${error.message}.`);
+      return new Promise(() => {}); // Nothing can follow, so whatever is waiting keeps waiting.
+    }
+    const sources = fan.recipes();
+    // In the order light meets them: the filter on the lens, then the film.
+    effects = [
+      addEffect("pro-mist", sources["pro-mist"], false),
+      addEffect("halation", sources["halation"], true),
+    ];
+    say("");
+  }
+
+  let file; // the photo that was chosen
+  let engine, photo, opened; // the photo on the GPU, and the file it came from
+  let original, edited; // what the canvas can show
+  let finished; // the exported file
+
+  async function open() {
+    if (opened === file) return;
+    await say("Opening…");
+    const next = file;
+    engine ??= await fan.Engine.create().catch((cause) => {
+      throw new Error("This needs WebGPU or WebGL 2, and the browser offers neither. "
+        + "Usually that's because hardware acceleration is turned off.", { cause });
+    });
+    photo?.free();
+    photo = opened = undefined;
+    photo = await engine.open(new Uint8Array(await next.arrayBuffer()));
+    original = await engine.preview(photo, [], PREVIEW_SIZE);
+    opened = next;
+  }
+
+  /** Runs jobs one after another, once the engine has loaded. */
+  let queue = load();
+  function run(job) {
+    queue = queue.then(job).catch(() => {
+      // A phone can take the GPU away from a page in the background, so try once
+      // more with a new one.
+      engine = opened = undefined;
+      return job();
+    }).catch((error) => {
+      // If the photo didn't open, there is nothing left to edit.
+      if (!opened) $("fan").classList.remove("open");
+      say(error.message);
+      console.error(error);
+    });
+    return queue;
+  }
+
+  let waiting = false;
+  function changed() {
+    offerSave(false);
+    // A preview that hasn't started yet will include this change.
+    if (waiting) return;
+    waiting = true;
+    run(async () => {
+      waiting = false;
+      await open();
+      edited = await engine.preview(photo, steps(), PREVIEW_SIZE);
+      $("fan").classList.add("open"); // before drawing, for the same reason as its display
+      show(edited);
+      say(`${photo.width} × ${photo.height}. Hold the photo to see the original.`);
+    });
+  }
+
+  function show(pixels) {
+    Object.assign($("canvas"), { width: pixels.width, height: pixels.height });
+    $("canvas").getContext("2d", { colorSpace: "display-p3" }).putImageData(pixels, 0, 0);
+  }
+
+  let holding;
+  $("canvas").onpointerdown = (event) => {
+    if (!event.isPrimary || event.button !== 0) return; // not the second finger of a pinch
+    $("canvas").setPointerCapture(event.pointerId); // so letting go counts anywhere
+    holding = setTimeout(show, 100, original); // so scrolling from the photo doesn't flicker
+  };
+  $("canvas").onpointerup = $("canvas").onpointercancel = (event) => {
+    if (!event.isPrimary) return;
+    clearTimeout(holding);
+    show(edited);
+  };
+
+  function choose(chosen) {
+    if (!chosen || $("actions").inert) return;
+    file = chosen;
+    changed();
+  }
+  $("file").onchange = () => {
+    choose($("file").files[0]);
+    $("file").value = ""; // so the same file can be chosen again
+  };
+  document.ondragover = (event) => event.preventDefault();
+  document.ondrop = (event) => {
+    event.preventDefault();
+    choose(event.dataTransfer.files[0]);
+  };
+
+  /** Shows the button for saving the exported file, or the one for exporting it. */
+  function offerSave(ready) {
+    $("save").hidden = !ready;
+    $("export").hidden = ready;
+  }
+
+  $("export").onclick = async () => {
+    $("actions").inert = $("effects").inert = true;
+    await run(async () => {
+      await open();
+      await say("Exporting…");
+      const jpeg = await engine.toJpeg(photo, steps(), QUALITY);
+      const name = opened.name.replace(/\.\w+$/, "") + "-fan.jpg";
+      finished = new File([jpeg], name, { type: "image/jpeg" });
+      URL.revokeObjectURL($("save").href);
+      Object.assign($("save"), { href: URL.createObjectURL(finished), download: name });
+      offerSave(true);
+      say(`Ready to save, ${(finished.size / 1e6).toFixed(1)} MB.`);
+    });
+    $("actions").inert = $("effects").inert = false;
+    $("save").focus({ preventScroll: true });
+  };
+
+  // An iPhone only saves to its photo library from the share sheet, and that only
+  // opens straight from a tap, which is why exporting is a step of its own. Anywhere
+  // else this is a plain download. Only Apple's browsers have `standalone`.
+  $("save").onclick = (event) => {
+    const share = { files: [finished] };
+    if ("standalone" in navigator && matchMedia("(pointer: coarse)").matches && navigator.canShare?.(share)) {
+      event.preventDefault();
+      navigator.share(share).catch((error) => error.name === "AbortError" || say(error.message));
+    }
+  };
+</script>
