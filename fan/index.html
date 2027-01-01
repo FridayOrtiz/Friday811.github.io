@@ -278,6 +278,21 @@ added to the list in `load`, and described below the controls.
     }] : [];
   }
 
+  /** Notes whether an export is running, and returns what was noted before. */
+  function noteExport(running) {
+    try {
+      const before = sessionStorage.getItem("fan-exporting");
+      sessionStorage.setItem("fan-exporting", running);
+      return before === "true";
+    } catch {
+      return false; // Browsers that block cookies block this too.
+    }
+  }
+  // A phone that runs out of memory closes the page and loads it again, without a word.
+  // Only then is the note still there.
+  const interrupted = noteExport(false);
+  addEventListener("pagehide", () => noteExport(false));
+
   let fan; // the module with the engine
   let effects; // a function for each effect that gives its step, if it's on
   const steps = () => effects.flatMap((step) => step());
@@ -297,7 +312,8 @@ added to the list in `load`, and described below the controls.
     // then the darkroom print.
     const order = ["pro-mist", "light-leak", "halation", "emulsion", "damage", "grain", "print-diffusion"];
     effects = order.map((name) => addEffect(name, sources[name], name === "halation"));
-    say("");
+    say(interrupted ? "The last export stopped halfway, probably because the browser ran out of memory. "
+      + "Fewer effects or a smaller photo need less." : "");
   }
 
   let file; // the photo that was chosen
@@ -396,6 +412,7 @@ added to the list in `load`, and described below the controls.
 
   $("export").onclick = async () => {
     $("actions").inert = $("effects").inert = true;
+    noteExport(true);
     await run(async () => {
       await open();
       await say("Exporting…");
@@ -407,6 +424,7 @@ added to the list in `load`, and described below the controls.
       offerSave(true);
       say(`Ready to save, ${(finished.size / 1e6).toFixed(1)} MB.`);
     });
+    noteExport(false);
     $("actions").inert = $("effects").inert = false;
     $("save").focus({ preventScroll: true });
   };
