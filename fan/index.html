@@ -1,7 +1,7 @@
 ---
 layout: page
 title: fan
-description: Film halation and a mist filter for photos, run on your own GPU. Photos never leave your device.
+description: Film effects for photos, run on your own GPU. Photos never leave your device.
 math: false
 ---
 {% comment %}
@@ -9,7 +9,8 @@ pkg/ comes from the fan repository. To update it, run
 
     wasm-pack build web --target web --no-gitignore
 
-there and copy fan_web.js and fan_web_bg.wasm from web/pkg. Nothing else is needed.
+there and copy fan_web.js and fan_web_bg.wasm from web/pkg. New effects also have to be
+added to the list in `load`, and described below the controls.
 {% endcomment %}
 
 <style>
@@ -52,20 +53,28 @@ there and copy fan_web.js and fan_web_bg.wasm from web/pkg. Nothing else is need
   }
   #fan .primary, #fan [aria-pressed="true"] { border-color: #1756a9; background: #1756a9; color: #fdfdfd; }
 
-  #effects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; padding-top: 7px; }
+  #effects { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; container-type: inline-size; }
   .effect {
-    box-sizing: border-box; min-width: 0; margin: 0; padding: 4px 12px 8px;
+    box-sizing: border-box; min-width: 0; margin: 0; padding: 4px 12px;
     border: 1px solid #e8e8e8; border-radius: 3px; background: #eef; font: 15px/1.5 monospace;
   }
   .effect legend { float: left; width: 100%; padding: 0; } /* inside the border, not on it */
   .effect legend label { display: inline-flex; align-items: center; gap: 8px; min-height: var(--row); cursor: pointer; }
   .effect legend input { width: 1.25rem; height: 1.25rem; margin: 0; }
   .effect input { accent-color: #1756a9; }
-  .effect:disabled > :not(legend) { opacity: 0.4; }
-  .presets { clear: left; display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+  .effect:disabled > :not(legend) { display: none; }
+  .presets { clear: left; display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0; }
+  .settings { clear: left; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); column-gap: 24px; }
   .setting { display: grid; grid-template-columns: 5rem minmax(0, 1fr) 3rem; align-items: center; }
   .setting input { width: 100%; height: var(--row); margin: 0; }
   .setting output { text-align: right; }
+  @container (min-width: 600px) {
+    /* There's room for the presets next to the name. */
+    .effect legend { width: 11rem; }
+    .presets { clear: none; padding: 0; }
+  }
+
+  .post-content td:first-child { width: 5.3rem; } /* the same in every table, for the longest name */
 
   @media (pointer: coarse) {
     #fan { --row: 2.75rem; } /* big enough for a finger */
@@ -74,28 +83,25 @@ there and copy fan_web.js and fan_web_bg.wasm from web/pkg. Nothing else is need
     .mouse { display: none; }
   }
   @media (max-width: 600px) {
-    /* The photo gets the full width of a phone, and an effect that's off folds up. */
+    /* The photo gets the full width of a phone. */
     #stage { margin: 0 -15px; }
     #drop { margin: 0 15px; }
     #bar { padding: 8px 15px; }
     #canvas { max-height: 45vh; max-height: 45svh; }
     #actions, #actions > * { flex: 1; }
-    #effects { grid-template-columns: minmax(0, 1fr); }
-    .effect:disabled > :not(legend) { display: none; }
   }
   @media (min-width: 601px) and (max-height: 500px) {
     /* A phone on its side has room for the settings next to the photo, not under it. */
     #fan { flex-direction: row; align-items: flex-start; gap: 15px; }
     #fan > * { flex: 1; min-width: 0; }
     #actions, #actions > * { flex: 1; }
-    #effects { grid-template-columns: minmax(0, 1fr); padding-top: 0; }
-    .effect:disabled > :not(legend) { display: none; }
   }
 </style>
 
 <p>
-  Film halation and a mist filter for photos. It's a small shader engine, written in Rust and compiled to
-  WebAssembly. The work happens on your own GPU, so photos never leave your device.
+  Film effects for photos: halation, grain, light leaks, a mist filter and more. It's a small shader engine,
+  written in Rust and compiled to WebAssembly. The work happens on your own GPU, so photos never leave your
+  device.
 </p>
 
 <noscript>
@@ -123,6 +129,16 @@ there and copy fan_web.js and fan_web_bg.wasm from web/pkg. Nothing else is need
   <div id="effects" class="editing"></div>
 </div>
 
+<p>
+  The effects are applied from top to bottom, which is the order light meets them: the filter on the lens, the
+  film, its development, then the darkroom print. They take the photo to be a whole 35mm frame. If it's cropped,
+  raise settings like <code>spread</code>, <code>size</code> and <code>reach</code> to match.
+</p>
+<p>
+  An export is a full-size JPEG. It keeps the photo's color profile and its metadata, including captions,
+  keywords and where it was taken.
+</p>
+
 <h2>pro-mist</h2>
 <p>The bloom and softness of a Black Pro-Mist filter on the lens. The presets are its grades, matched by eye.</p>
 <table>
@@ -132,6 +148,14 @@ there and copy fan_web.js and fan_web_bg.wasm from web/pkg. Nothing else is need
   <tr><td><code>haze</code></td><td>Light scattered far across the frame, which lifts the blacks. Turn it up for the original, non-black Pro-Mist.</td></tr>
 </table>
 
+<h2>light-leak</h2>
+<p>Light that got in through the camera's back. A weak leak is red, and a stronger one turns orange, yellow and white.</p>
+<table>
+  <tr><td><code>strength</code></td><td>How much light got in.</td></tr>
+  <tr><td><code>reach</code></td><td>How far it gets into the picture.</td></tr>
+  <tr><td><code>place</code></td><td>Where along the edge it is: 0 is the right side, 0.25 the bottom, 0.5 the left side, 0.75 the top.</td></tr>
+</table>
+
 <h2>halation</h2>
 <p>The red-orange glow around bright lights on CineStill 800T.</p>
 <table>
@@ -139,6 +163,53 @@ there and copy fan_web.js and fan_web_bg.wasm from web/pkg. Nothing else is need
   <tr><td><code>spread</code></td><td>The size of the halo.</td></tr>
   <tr><td><code>lights</code></td><td>Higher lets dimmer lights glow. Too high and faces and white shirts do too.</td></tr>
   <tr><td><code>warm</code></td><td>0 is red, 1 is orange.</td></tr>
+  <tr><td><code>gap</code></td><td>0 is an even glow, 1 leaves the dim gap that film has between a small light and its halo.</td></tr>
+</table>
+
+<h2>emulsion</h2>
+<p>
+  What a color film's layers do to sharpness and color. Light scatters on its way through them, which softens fine
+  detail. Then, as they develop, they slow themselves and each other down, which makes edges crisper and pure
+  colors stronger.
+</p>
+<table>
+  <tr><td><code>color</code></td><td>How much the layers slow each other. Higher makes pure colors stronger.</td></tr>
+  <tr><td><code>edges</code></td><td>How much each layer slows itself. Higher makes edges crisper.</td></tr>
+  <tr><td><code>reach</code></td><td>How far that spreads. Higher makes the crisp edges wider.</td></tr>
+  <tr><td><code>scatter</code></td><td>How far light scatters. Higher makes fine detail softer.</td></tr>
+</table>
+
+<h2>damage</h2>
+<p>
+  Two things that go wrong in development. Reticulation is a fine crackle in the gelatin, from a sudden change of
+  temperature. Bromide drag is dark streaks below bright areas, from a tank that isn't stirred.
+</p>
+<table>
+  <tr><td><code>crackle</code></td><td>How strong the crackle is.</td></tr>
+  <tr><td><code>size</code></td><td>The size of the crackle.</td></tr>
+  <tr><td><code>drag</code></td><td>How strong the streaks are.</td></tr>
+  <tr><td><code>length</code></td><td>How long the streaks are.</td></tr>
+</table>
+
+<h2>grain</h2>
+<p>
+  Crystals that the picture is made of, rather than a texture on top of it. It's strongest between black and white,
+  which stay clean. An export has different grain than the preview, but equally strong.
+</p>
+<table>
+  <tr><td><code>amount</code></td><td>How much of the picture the large crystals make up. The rest is left to ones too fine to see.</td></tr>
+  <tr><td><code>size</code></td><td>The size of the crystals.</td></tr>
+  <tr><td><code>color</code></td><td>0 is gray grain, as in black and white film. Higher gives each color more grain of its own.</td></tr>
+</table>
+
+<h2>print-diffusion</h2>
+<p>
+  A diffusion filter under the darkroom enlarger. On the lens, one makes lights glow into the dark. Here it works on
+  the negative, so shadows smear into the highlights instead.
+</p>
+<table>
+  <tr><td><code>strength</code></td><td>How much of the light is scattered.</td></tr>
+  <tr><td><code>spread</code></td><td>How far the shadows smear.</td></tr>
 </table>
 
 <p class="post-meta">
@@ -194,7 +265,8 @@ there and copy fan_web.js and fan_web_bg.wasm from web/pkg. Nothing else is need
     const enabled = element("input", { type: "checkbox", checked: on });
     const box = element("fieldset", { className: "effect", disabled: !on },
       element("legend", {}, element("label", {}, enabled, name)),
-      element("div", { className: "presets" }, ...buttons), ...sliders.map((slider) => slider.row));
+      element("div", { className: "presets" }, ...buttons),
+      element("div", { className: "settings" }, ...sliders.map((slider) => slider.row)));
     enabled.onchange = () => ((box.disabled = !enabled.checked), changed());
     $("effects").append(box);
 
@@ -221,11 +293,10 @@ there and copy fan_web.js and fan_web_bg.wasm from web/pkg. Nothing else is need
       return new Promise(() => {}); // Nothing can follow, so whatever is waiting keeps waiting.
     }
     const sources = fan.recipes();
-    // In the order light meets them: the filter on the lens, then the film.
-    effects = [
-      addEffect("pro-mist", sources["pro-mist"], false),
-      addEffect("halation", sources["halation"], true),
-    ];
+    // In the order light meets them: the filter on the lens, the film, its development,
+    // then the darkroom print.
+    const order = ["pro-mist", "light-leak", "halation", "emulsion", "damage", "grain", "print-diffusion"];
+    effects = order.map((name) => addEffect(name, sources[name], name === "halation"));
     say("");
   }
 
@@ -244,6 +315,9 @@ there and copy fan_web.js and fan_web_bg.wasm from web/pkg. Nothing else is need
     });
     photo?.free();
     photo = opened = undefined;
+    // The engine's own message suggests TIFF, which it can't open in a web page.
+    const start = new Uint8Array(await next.slice(0, 3).arrayBuffer()).join();
+    if (start !== "255,216,255" && start !== "137,80,78") throw new Error("Only JPEG and PNG photos can be opened.");
     photo = await engine.open(new Uint8Array(await next.arrayBuffer()));
     original = await engine.preview(photo, [], PREVIEW_SIZE);
     opened = next;
